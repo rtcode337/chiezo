@@ -1,5 +1,5 @@
 fastapi>=0.165.0
-uvicorn[standard]>=0.54.0
+uvicorn[standard]>=0.55.0
 # 管理画面から chiezo-trigger(内部トリガーサービス)を叩くためのクライアント。
 httpx>=0.29.0
 # MCP サーバー(/mcp、Streamable HTTP)。REST と同じ関数を MCP ツールとしても公開する。
