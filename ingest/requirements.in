@@ -6,7 +6,7 @@ osmium>=4.3.2,<5
 # text フィールドが折りたたみ(collapsible、{{hidden begin}}等)セクションを検索
 # インデックスから除外するため、標準 XML ダンプ + wikitext 解析に切り替えた。
 # wikitext のテンプレート・タグ構文を標準ライブラリだけで安全に扱うのは非現実的)。
-mwparserfromhell>=0.6
+mwparserfromhell>=0.7.3
 # 例外3: chiezo-trigger(server.py)が同じイメージを使い回すための依存。
 # one-shot の chiezo-ingest 実行(main.py)自体は使わない。
 fastapi>=0.165.0
