@@ -43,7 +43,7 @@ services:
   # mkdir と chown だけなので、小さな汎用イメージを使う(手元ビルドの構成でも
   # GHCR を引きに行かせないため)
   chiezo-init:
-    image: alpine:3.24
+    image: alpine:3.25
     user: root
     entrypoint:
       - sh
