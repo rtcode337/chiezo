@@ -149,11 +149,11 @@ duckdb==2.0.1 \
     --hash=sha256:f8c5bf863b967ee1fa9b068d1a048c9a3b4b11ad8c17d57df70cd50b67334a10 \
     --hash=sha256:f9458590d4f88d3c862393e3f709c097dc61dcb68533cc895b5d91545736bed6 \
     --hash=sha256:f9458590d4f88d3c862393e3f709c097dc61dcb68533cc895b5d91545736bed6
-    # via -r requirements.in
-fastapi==0.166.0 \
-    --hash=sha256:187beb3fa5a749e0644fe90fd4b4cd9f0569e67dc04901b04da9a941a19c2db7 \
-    --hash=sha256:1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011
-    # via -r requirements.in
+    # via -r ingest/requirements.in
+fastapi==0.168.1 \
+    --hash=sha256:8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e \
+    --hash=sha256:d1fb01eb0cd91bb28f9363dd7b5f836e51d38df9d03361fe936d968354cb3d28
+    # via -r ingest/requirements.in
 h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
@@ -274,7 +274,7 @@ mwparserfromhell==0.7.3 \
     --hash=sha256:f0f6e06334379eafcc2874df49a0ec8b49cb3361cea7d2e452868605a38dc2c7 \
     --hash=sha256:f683d648ef8811d94721b95747d92437ad7025c5218bea3678cc22bc90f9de35 \
     --hash=sha256:ff3ade8f17c2259513a474e6ea73606cab493b8629d6daa62964e3b70f088707
-    # via -r requirements.in
+    # via -r ingest/requirements.in
 opentelemetry-api==1.45.2 \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
     --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
@@ -335,7 +335,7 @@ osmium==4.3.2 \
     --hash=sha256:f99b87376b7f7b7da6fb25cb0cfe3afec5776673f2d4c46a50ee53b0e89e78f2 \
     --hash=sha256:fb7ac18aba1b3913904c34993a40086e4fa56e9f4debe84c9f5a1caeddc550d4 \
     --hash=sha256:ff11a2d870c2ec345d834550afd3227716404180444410b5db122f89c9efcd77
-    # via -r requirements.in
+    # via -r ingest/requirements.in
 pydantic==2.13.4 \
     --hash=sha256:45a282cde31d808236fd7ea9d919b128653c8b38b393d1c4ab335c62924d9aba \
     --hash=sha256:c40756b57adaa8b1efeeced5c196f3f3b7c435f90e84ea7f443901bec8099ef6
@@ -571,7 +571,7 @@ urllib3==2.8.0 \
 uvicorn[standard]==0.56.0 \
     --hash=sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440 \
     --hash=sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d
-    # via -r requirements.in
+    # via -r ingest/requirements.in
 uvloop==0.22.1 \
     --hash=sha256:017bd46f9e7b78e81606329d07141d3da446f8798c6baeec124260e22c262772 \
     --hash=sha256:0530a5fbad9c9e4ee3f2b33b148c6a64d47bbad8000ea63704fa8260f4cf728e \

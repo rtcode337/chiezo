@@ -1,4 +1,4 @@
-fastapi>=0.166.0
+fastapi>=0.168.1
 uvicorn[standard]>=0.56.0
 # 管理画面から chiezo-trigger(内部トリガーサービス)を叩くためのクライアント。
 httpx>=0.29.0
