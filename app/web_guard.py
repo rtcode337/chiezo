@@ -136,38 +136,14 @@ def refuse_reason(method: str, headers, host: str) -> str:
     return ""
 
 
-class HostMatcher:
-    """MCP SDK の Host 検証に渡す「一覧のふりをした判定」。
+def mcp_origin_allowed(origin: str) -> bool:
+    """`/mcp` に来た要求の `Origin` を受けてよいか。許したオリジンか、名前が Host として通るもの。
 
-    SDK は `host in allowed_hosts` で確かめるだけなので、`__contains__` で
-    `host_allowed` を答えれば、本体と同じ既定(IP と localhost とサービス名は通す)を
-    そのまま /mcp にも効かせられる。SDK の一覧は完全一致と `名前:*` しか書けず、
-    「IP なら何でも」を表せないため。
+    状態を変える要求には `refuse_reason` のもっと厳しい検査(自分のオリジンか)が掛かるので、
+    ここで効くのは GET だけ。MCP の仕様は `/mcp` の全メソッドで Origin の検証を求めている。
     """
-
-    def __contains__(self, value: object) -> bool:
-        return isinstance(value, str) and host_allowed(value)
-
-    def __iter__(self):
-        # SDK はワイルドカードを探して回す。こちらの判定は __contains__ で済んでいる
-        return iter(())
-
-
-class OriginMatcher:
-    """MCP SDK の Origin 検証に渡す判定。許したオリジンか、名前が Host として通るもの。
-
-    状態を変える要求の厳しい検査(自分のオリジンか)は本体の中間層が先に掛けるので、
-    ここは SDK の検査を外さずに残すための緩い側。
-    """
-
-    def __contains__(self, value: object) -> bool:
-        if not isinstance(value, str):
-            return False
-        origin = value.rstrip("/").lower()
-        if origin in allowed_origins():
-            return True
-        parts = urlsplit(origin)
-        return parts.scheme in ("http", "https") and host_allowed(parts.netloc)
-
-    def __iter__(self):
-        return iter(())
+    origin = origin.strip().rstrip("/").lower()
+    if not origin or origin in allowed_origins():
+        return True
+    parts = urlsplit(origin)
+    return parts.scheme in ("http", "https") and host_allowed(parts.netloc)

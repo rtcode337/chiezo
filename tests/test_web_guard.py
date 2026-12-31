@@ -147,27 +147,37 @@ class TestTheAppUsesIt:
         with TestClient(app_client, base_url="http://192.0.2.10:7010") as client:
             assert client.post("/mcp/", headers=headers, json=body).status_code == 200
 
+    def test_mcp_checks_the_origin_even_when_reading(self, app_client, clean_env):
+        clean_env.setenv("CHIEZO_ALLOWED_HOSTS", "chiezo.example.com")
+        headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        with TestClient(app_client, base_url="http://192.0.2.10:7010") as client:
+            for path in ("/mcp/", "/mcp/knowledge/"):
+                bad = client.get(path, headers={**headers, "Origin": "https://evil.example.com"})
+                ok = client.get(path, headers={**headers, "Origin": "http://192.0.2.10:7010"})
+                assert bad.status_code == 403
+                assert ok.status_code not in (403, 421)
+
 
 class TestMcpTransportSecurity:
-    """MCP の SDK 側の検証も外さない。未設定なら本体と同じ判定を渡す。"""
+    """MCP の Host / Origin の検証。未設定なら本体の関門が受け持つ。"""
 
-    def test_it_is_on_by_default_with_the_same_rule(self, clean_env):
+    def test_the_gate_is_in_charge_by_default(self, clean_env):
         from app import mcp_server
 
         settings = mcp_server._transport_security()
-        assert settings.enable_dns_rebinding_protection
-        # 一覧は判定（HostMatcher / OriginMatcher）で、`in` は部分文字列ではなく許可の判定を呼ぶ。
-        # 文字列に `in` を当てているように読めないよう、判定を名指しで呼ぶ
-        host_ok = settings.allowed_hosts.__contains__
-        origin_ok = settings.allowed_origins.__contains__
+        assert not settings.validate_host
+        assert not settings.validate_origin
+
+    def test_the_origin_rule_for_mcp(self, clean_env):
+        assert web_guard.mcp_origin_allowed("")
         # 本体の一覧が空なら、本体と同じく名前も通す
-        assert host_ok("vpn-host.example.net:7010")
+        assert web_guard.mcp_origin_allowed("http://vpn-host.example.net:7010")
         clean_env.setenv("CHIEZO_ALLOWED_HOSTS", "chiezo.example.com")
-        assert host_ok("192.0.2.10:7010")
-        assert host_ok("chiezo-app:7010")
-        assert not host_ok("evil.example.com")
-        assert origin_ok("http://192.0.2.10:7010")
-        assert not origin_ok("https://evil.example.com")
+        clean_env.setenv("CHIEZO_ALLOWED_ORIGINS", "https://app.example.org")
+        assert web_guard.mcp_origin_allowed("http://192.0.2.10:7010")
+        assert web_guard.mcp_origin_allowed("https://app.example.org")
+        assert not web_guard.mcp_origin_allowed("https://evil.example.com")
+        assert not web_guard.mcp_origin_allowed("null")
 
     def test_an_explicit_list_still_narrows_it(self, clean_env):
         from app import mcp_server

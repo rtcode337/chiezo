@@ -2483,6 +2483,16 @@ async def refuse_requests_from_other_sites(request: Request, call_next):
             "error": reason,
             "hint": "別のオリジンの画面から書き込ませるなら CHIEZO_ALLOWED_ORIGINS に足してください",
         })
+    # MCP の SDK 側の検証は切ってある(`mcp_server._transport_security`)ので、
+    # 書き込み以外の Origin もここで確かめる
+    path = request.url.path
+    if (path == "/mcp" or path.startswith("/mcp/")) and not web_guard.mcp_origin_allowed(
+        request.headers.get("origin", "")
+    ):
+        return JSONResponse(status_code=403, content={
+            "error": "このオリジンからは受け付けません",
+            "hint": "別のオリジンの画面から使うなら CHIEZO_ALLOWED_ORIGINS に足してください",
+        })
     return await call_next(request)
 
 

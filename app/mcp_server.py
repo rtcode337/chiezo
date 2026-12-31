@@ -34,7 +34,7 @@ from pydantic import Field
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 
-from app import media, media_providers, notes, web_guard
+from app import media, media_providers, notes
 
 # doc のレスポンスはそのままモデルのコンテキストに載るので、REST(既定 0 = 無制限)より
 # 短く切る。jawiki には 10 万字級の記事があり、既定で全文を返すと 1 回で窓を潰す。
@@ -82,22 +82,17 @@ def _transport_security() -> TransportSecuritySettings:
     別マシンから `http://<LAN の IP>:7010/mcp` を叩いた時点で 421 になる。以前はそれを
     避けるために未設定なら検証ごと外していたが、外すと名前を向け直す攻撃に無防備になる。
 
-    未設定のときは本体と同じ判定(`app/web_guard.py`)を渡す —— `CHIEZO_ALLOWED_HOSTS` を
-    書いていなければ検査せず、書いたら IP アドレス・localhost・ドットの無いサービス名と、
-    書いた名前だけを通す。SDK の一覧は完全一致と `名前:*` しか
-    書けず「IP なら何でも」を表せないので、一覧のふりをした判定を検証を通さずに入れる
-    (`model_construct`。SDK は `in` で確かめるだけ)。
+    未設定のときは SDK 側の検証を切り、本体の関門(`main.refuse_requests_from_other_sites`、
+    判定は `app/web_guard.py`)に任せる。関門は `/mcp` の外側にあり、Host も Origin も
+    先に確かめている。SDK の一覧は完全一致と `名前:*` しか書けず「IP なら何でも」を
+    表せないので、同じ判定を SDK の一覧では書けない。
 
     `CHIEZO_MCP_ALLOWED_HOSTS` を書いた環境は、これまでどおりその一覧だけで絞る
     (`<LAN の IP>:7010,localhost:*` のように、末尾 `:*` でポート任意を表せる)。
     """
     allowed = [h.strip() for h in os.environ.get("CHIEZO_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
     if not allowed:
-        return TransportSecuritySettings.model_construct(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=web_guard.HostMatcher(),
-            allowed_origins=web_guard.OriginMatcher(),
-        )
+        return TransportSecuritySettings(validate_host=False, validate_origin=False)
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=allowed,
