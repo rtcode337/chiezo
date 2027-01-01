@@ -391,6 +391,30 @@ async def _run_link_checks(app: FastAPI) -> None:
             log.exception("link check tick failed")
 
 
+async def _run_thumb_fill(app: FastAPI) -> None:
+    """収集の作り残しの絵を拾う時計(`thumbs.fill`)。AI は使わない。**失敗しても止めない**。
+
+    溜めていく収集だけを見る(流れの収集は 1 件が入れ替わっていくので、その回の中だけで足りる)。
+    配信を読む収集も見ない —— どの絵が配信の運んだものか、焼いたあとでは見分けられない。
+    """
+    while True:
+        await asyncio.sleep(COLLECT_TICK_SECONDS)
+        try:
+            await thumbs.fill(await asyncio.to_thread(_thumbs_to_fill, app.state.sources))
+        except Exception:
+            log.exception("thumb fill tick failed")
+
+
+def _thumbs_to_fill(sources: dict) -> list[tuple[str, dict, dict[str, dict]]]:
+    """作り残しを拾う収集(名前・`thumbs` の指定・まだ絵の無い 1 件)。"""
+    return [
+        (item.name, item.thumbs, collect.waiting_for_thumbs(item.name, sources, thumbs.FILL_LOOKUP))
+        for item in collect.load()
+        if item.thumbs is not None and not item.feed and item.kind != collect.KIND_FLOW
+        and item.enabled
+    ]
+
+
 async def _run_rebuilds(app: FastAPI) -> None:
     """長期記憶の定期再構築の時計(`app/rebuilds.py`)。**失敗しても止めない**。"""
     while True:
@@ -2296,6 +2320,12 @@ async def lifespan(app: FastAPI):
         if collect.is_enabled() and link_checks.db_path() is not None and COLLECT_TICK_SECONDS > 0
         else None
     )
+    # 収集の作り残しの絵を拾う時計。収集の置き場と状態の置き場が無ければ回さない
+    thumb_filler = (
+        asyncio.create_task(_run_thumb_fill(app))
+        if collect.is_enabled() and thumbs.thumbs_dir() is not None and COLLECT_TICK_SECONDS > 0
+        else None
+    )
     # 長期記憶の定期再構築の時計。予定の置き場が無ければ回さない
     rebuilder = (
         asyncio.create_task(_run_rebuilds(app))
@@ -2329,7 +2359,7 @@ async def lifespan(app: FastAPI):
         async with mcp.session_manager.run(), knowledge.session_manager.run():
             yield
     finally:
-        for task in (watcher, collector, link_checker, rebuilder, sampler, choices):
+        for task in (watcher, collector, link_checker, thumb_filler, rebuilder, sampler, choices):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):

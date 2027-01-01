@@ -367,6 +367,12 @@ def test_waiting_for_thumbs_picks_docs_without_a_thumb(tmp_path):
         (3, "作れなかった", {"url": "https://a.example/", "thumb_failed": "HTTP 404"}, []),
         # 一時的な失敗(多すぎる)は取り直す
         (6, "断られた", {"url": "https://a.example/", "thumb_failed": "HTTP 429"}, []),
+        # 前の絵についた印。いまの絵はまだ取りに行っていない
+        (7, "絵が替わった", {"image": "https://a.example/new.png", "thumb_failed": "HTTP 404",
+                            "thumb_failed_url": "https://a.example/old.png"}, []),
+        (8, "同じ絵で失敗", {"image": "https://a.example/old.png", "thumb_failed": "HTTP 404",
+                            "thumb_failed_url": "https://a.example/old.png"}, []),
+        (9, "記事の絵の印だけ", {"image": "https://a.example/new.png", "thumb_failed": thumbs.NOT_OFFLINE}, []),
         (4, "行き先が無い", {}, []),
         (5, "消えた", {"url": "https://a.example/"}, [notes.REMOVED_TAG]),
     ]
@@ -379,7 +385,9 @@ def test_waiting_for_thumbs_picks_docs_without_a_thumb(tmp_path):
     con.close()
 
     sources = {"x": SimpleNamespace(path=path)}
-    assert sorted(collect.waiting_for_thumbs("x", sources, 10)) == ["待っている", "断られた"]
+    assert sorted(collect.waiting_for_thumbs("x", sources, 10)) == [
+        "待っている", "断られた", "絵が替わった", "記事の絵の印だけ",
+    ]
 
 
 class TestHealth:
@@ -573,3 +581,141 @@ def test_the_status_page_puts_pictures_under_ai(tmp_path, monkeypatch, built_dat
 
     ai, images = html.index('id="ai-head"'), html.index('id="images-head"')
     assert ai < images < html.index('id="thumbs-log"')
+
+
+class TestFailureBelongsToItsSource:
+    """作れなかった印は、取りに行った先と組で効く。"""
+
+    def test_a_new_image_is_taken_even_after_another_one_failed(self, serve):
+        serve({"https://example.org/new.png": image_response()})
+        items = [{"title": "作品", "image": "https://example.org/new.png"}]
+        have = {"作品": {"thumb_failed": "HTTP 404", "thumb_failed_url": "https://example.org/old.png"}}
+
+        assert attach(True, items, have) == 1
+        extra = items[0]["extra"]
+        assert extra["thumb"]
+        # 前の絵の印は外す(None は消す印)
+        assert extra["thumb_failed"] is None and extra["thumb_failed_url"] is None
+
+    def test_the_same_image_is_not_taken_again(self, serve):
+        calls = serve({})
+        have = {"作品": {
+            "image": "https://example.org/a.png",
+            "thumb_failed": "HTTP 404", "thumb_failed_url": "https://example.org/a.png",
+        }}
+        assert attach(True, [{"title": "作品"}], have) == 0
+        assert calls == []
+
+    def test_an_old_mark_without_its_source(self):
+        spec = thumbs.normalize(True)
+        poster = "https://example.org/a.png"
+        wiki = "https://upload.wikimedia.org/wikipedia/ja/1/12/A.jpg"
+        offline = {"thumb_failed": thumbs.NOT_OFFLINE}
+        # 「オフライン版に無い」は Wikimedia の絵の印なので、ほかのサイトの絵には効かない
+        assert thumbs.wants(spec, offline, poster, "", False) == "image"
+        assert thumbs.wants(spec, offline, wiki, "", False) == ""
+        assert thumbs.wants(spec, {"thumb_failed": "HTTP 404"}, poster, "", False) == ""
+
+    def test_records_where_it_went(self, serve):
+        serve({"https://example.org/a.png": httpx.Response(404)})
+        items = [{"title": "作品", "image": "https://example.org/a.png"}]
+        attach(True, items)
+        assert items[0]["extra"]["thumb_failed_url"] == "https://example.org/a.png"
+
+
+class TestFill:
+    """作り残しを拾う時計(`thumbs.fill`)と、焼くときに載せる `thumbs.settle`。"""
+
+    @pytest.fixture(autouse=True)
+    def _memory(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("CHIEZO_NOTES_DIR", str(tmp_path / "notes"))
+
+    @staticmethod
+    def fill(waiting):
+        return asyncio.run(thumbs.fill([("films", thumbs.normalize(True), waiting)]))
+
+    def test_makes_copies_and_the_next_bake_picks_them_up(self, serve):
+        calls = serve({"https://example.org/a.png": image_response()})
+        extra = {"image": "https://example.org/a.png", "thumb_failed": thumbs.NOT_OFFLINE, "year": 1}
+        doc = {"title": "作品", "body": "本文", "extra": extra}
+        assert thumbs.settle(doc) is doc
+
+        assert self.fill({"作品": extra}) == 1
+        settled = thumbs.settle(doc)
+        assert settled["extra"]["thumb"].startswith("/v1/thumbs/")
+        assert "thumb_failed" not in settled["extra"]
+        assert settled["extra"]["year"] == 1 and settled["body"] == "本文"
+        # もう写しがあるので、次の周は取りに行かない
+        assert self.fill({"作品": extra}) == 0
+        assert calls == ["https://example.org/a.png"]
+
+    def test_does_not_ask_again_for_what_was_missing(self, serve):
+        calls = serve({"https://example.org/a.png": httpx.Response(404)})
+        waiting = {"作品": {"image": "https://example.org/a.png"}}
+        assert self.fill(waiting) == 0
+        assert self.fill(waiting) == 0
+        assert len(calls) == 1
+
+    def test_caps_each_tick_and_goes_on_next_time(self, serve, monkeypatch):
+        monkeypatch.setattr(thumbs, "MAX_FILL_PER_TICK", 2)
+        urls = [f"https://example.org/{n}.png" for n in range(3)]
+        calls = serve({url: image_response() for url in urls})
+        waiting = {url: {"image": url} for url in urls}
+        assert self.fill(waiting) == 2
+        assert self.fill(waiting) == 1
+        assert calls == urls
+
+    def test_a_resting_site_does_not_hold_up_the_others(self, serve):
+        calls = serve({
+            "https://busy.example/a.png": httpx.Response(429),
+            "https://example.org/b.png": image_response(),
+        })
+        waiting = {
+            "A": {"image": "https://busy.example/a.png"}, "B": {"image": "https://example.org/b.png"},
+        }
+        assert self.fill(waiting) == 1
+        assert self.fill(waiting) == 0
+        assert len(calls) == 2
+
+    def test_only_one_process_works_at_a_time(self, serve):
+        import fcntl
+
+        calls = serve({"https://example.org/a.png": image_response()})
+        root = thumbs.thumbs_dir()
+        root.mkdir(parents=True)
+        with open(root / ".fill.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            assert self.fill({"作品": {"image": "https://example.org/a.png"}}) == 0
+        assert calls == []
+
+    def test_stays_off_when_it_cannot_remember(self, serve, monkeypatch):
+        monkeypatch.delenv("CHIEZO_NOTES_DIR")
+        calls = serve({})
+        assert self.fill({"作品": {"image": "https://example.org/a.png"}}) == 0
+        assert calls == []
+
+    def test_a_replacing_run_puts_the_copies_on_documents_it_did_not_touch(self, serve):
+        """区画を直す回でも、返ってこなかった 1 件に写しが載る(本文とタグは動かない)。"""
+        from app import collect
+
+        serve({"https://example.org/a.png": image_response()})
+        extra = {"image": "https://example.org/a.png"}
+        assert self.fill({"作品": extra}) == 1
+        before = {
+            "doc_id": 1, "title": "作品", "body": "本文", "tags": ["映画"],
+            "updated_at": "2026-01-01T00:00:00+00:00", "extra": extra,
+        }
+
+        def baked(spec):
+            item = collect.Collection(
+                name="films", description="", prompt="", interval_minutes=60, enabled=True,
+                backend=None, model=None, effort=None, web=False, cursor=None,
+                created_at="", updated_at="", thumbs=thumbs.normalize(spec),
+            )
+            return list(collect.stream_docs(item, [before], [], edits=True))
+
+        [doc] = baked(True)
+        assert doc["extra"]["thumb"].startswith("/v1/thumbs/")
+        assert (doc["body"], doc["tags"], doc["updated_at"]) == ("本文", ["映画"], before["updated_at"])
+        # 絵を持つと決めていない収集には載せない
+        assert "thumb" not in baked(None)[0]["extra"]

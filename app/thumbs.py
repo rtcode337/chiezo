@@ -28,6 +28,16 @@
 429 を「二度と取りに行かない」にしていた頃は、Wikimedia に続けて断られた 1 件が
 絵を持たないまま残った(料理の収集で 18 件中 5 件)。その印の付いた 1 件も取り直す
 (`RETRYABLE_FAILURES`)。
+**印は取りに行った先と組で持つ**(`extra.thumb_failed_url`)。後から別の絵の URL が入ったら、
+前の絵の印は効かない(`_failed_for`)—— 先を控えていなかった頃は、記事の絵が無かった 1 件に
+AI が別のサイトの絵を見つけてきても、前の印に止められて取りに行かなかった。
+
+## 作り残しは時計が拾う
+
+1 回の収集で作る数には上限があるので(`MAX_PER_RUN`)、区画ごとに何十件も返す回では、
+絵の URL だけを持つ 1 件が残る。**溜めていく収集の作り残しは、専用の時計が少しずつ取りに行く**
+(`fill`。AI は使わない)。時計は写しを置くだけで文書には書かず、**次に焼くときに、写しのある
+1 件へ `extra.thumb` を付ける**(`settle`)—— 文書は世代ごと焼き直すもので、絵のためだけには焼かない。
 
 ## 取れているかを控える
 
@@ -97,6 +107,7 @@ Wikimedia に頼まないためで、無い 1 枚のために頼むと 429 で�
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import html
 import io
@@ -128,6 +139,10 @@ MAX_BACKFILL_PER_RUN = 10
 # 後から作る相手を探すとき、新しい順に見る数。ホストの合わない 1 件も混ざるので、
 # 作る上限より多めに見る
 BACKFILL_LOOKUP = 200
+# 作り残しを拾う時計(`fill`)が 1 回に取りに行く数(1 秒に 1 回なので、1 周がこの秒数ほどかかる)
+MAX_FILL_PER_TICK = 20
+# 時計が 1 つの収集から見る作り残しの数(新しい順)
+FILL_LOOKUP = 5000
 # 受け取る絵の大きさの上限(バイト)。キービジュアルでも数 MB に収まる
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 # ページは頭だけ読む(`og:image` は `<head>` にある)
@@ -264,17 +279,45 @@ def wants(spec: dict | None, extra: dict, image: str, url: str, from_feed: bool)
     公式サイトを指す収集(作品・イベント)のための口。**ただし配信が絵を運んできた
     1 件は読まない**(配信元が自分で配っている絵があるので、ページまで取りに行かない)。
     """
-    failed = extra.get("thumb_failed")
-    if spec is None or extra.get("thumb") or (failed and failed not in RETRYABLE_FAILURES):
+    if spec is None or extra.get("thumb"):
         return ""
-    if image and not from_feed:
-        return "image"
     hosts = spec.get("pages_from") or []
-    if url and _host_matches(url, [h for h in hosts if h != ANY_HOST]):
-        return "page"
-    if url and ANY_HOST in hosts and not (from_feed and image):
-        return "page"
-    return ""
+    kind = ""
+    if image and not from_feed:
+        kind = "image"
+    elif url and (
+        _host_matches(url, [h for h in hosts if h != ANY_HOST])
+        or (ANY_HOST in hosts and not (from_feed and image))
+    ):
+        kind = "page"
+    if kind and _failed_for(extra, image if kind == "image" else url):
+        return ""
+    return kind
+
+
+def _failed_for(extra: dict, source: str) -> bool:
+    """**その先について**、作れなかった印が付いているか。別の先の印なら効かない。
+
+    先を控える前の印(`thumb_failed_url` が無い)は、どの先のものか分からないので効くものとする。
+    ただし「オフライン版に無い」は Wikimedia の絵にしか付かないので、いまの先がほかのサイトなら前の絵の印。
+    """
+    failed = extra.get("thumb_failed")
+    if not failed or failed in RETRYABLE_FAILURES:
+        return False
+    if tried := extra.get("thumb_failed_url"):
+        return tried == source
+    return failed != NOT_OFFLINE or wiki_zim.covers(source)
+
+
+def _failure(source: str, error: Exception) -> dict:
+    """作れなかった印(理由と、取りに行った先)。"""
+    return {"thumb_failed": str(error)[:200], "thumb_failed_url": source}
+
+
+def _success(known: dict, thumb: str) -> dict:
+    """作れた 1 件の脇書き。**前の絵の「作れなかった」の印は外す**(`None` は消す印)。"""
+    stale = {key: None for key in ("thumb_failed", "thumb_failed_url") if known.get(key)}
+    return {"thumb": thumb, **stale}
 
 
 async def _throttle() -> None:
@@ -623,7 +666,8 @@ async def _make(
             await asyncio.to_thread(image_memory.remember, image, reason=str(e))
         raise
     root.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    # 同じ絵を別のプロセスが同時に作ることがあるので、書きかけの名前は分ける
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_bytes(small)
     tmp.replace(path)
     if remember:
@@ -666,12 +710,11 @@ async def attach(
             if not kind:
                 continue
             tried += 1
+            source = image if kind == "image" else url
             try:
-                thumb, found, _how = await make(
-                    client, kind, image if kind == "image" else url, caller, remember
-                )
+                thumb, found, _how = await make(client, kind, source, caller, remember)
             except Skip as e:
-                raw["extra"] = {**extra_in, "thumb_failed": str(e)[:200]}
+                raw["extra"] = {**extra_in, **_failure(source, e)}
                 continue
             except (httpx.HTTPError, OSError) as e:
                 # **一時的なもの**。印を付けず、次の回に取り直す
@@ -679,7 +722,7 @@ async def attach(
                 if _told_to_wait(e):
                     break
                 continue
-            fresh = {"thumb": thumb}
+            fresh = _success(known, thumb)
             if kind == "page" and not known.get("image"):
                 fresh["image"] = found
             raw["extra"] = {**extra_in, **fresh}
@@ -719,21 +762,105 @@ async def backfill(
             if not kind:
                 continue
             tried += 1
+            source = image if kind == "image" else url
             try:
-                thumb, found, _how = await make(
-                    client, kind, image if kind == "image" else url, caller, remember
-                )
+                thumb, found, _how = await make(client, kind, source, caller, remember)
             except Skip as e:
-                items.append({"title": title, "extra": {"thumb_failed": str(e)[:200]}})
+                items.append({"title": title, "extra": _failure(source, e)})
                 continue
             except (httpx.HTTPError, OSError) as e:
                 log.info("thumbs: 取れなかった(次の回に取り直す): %s: %s", url or image, e)
                 if _told_to_wait(e):
                     break
                 continue
-            fresh = {"thumb": thumb}
+            fresh = _success(extra, thumb)
             if kind == "page" and not image:
                 fresh["image"] = found
             items.append({"title": title, "extra": fresh})
             made += 1
+    return made
+
+
+def settle(doc: dict) -> dict:
+    """焼く 1 件に、**もう写しのある絵**を付ける(`extra.thumb`)。外へは出ない。
+
+    時計(`fill`)が置いた写しはここで文書に載る。写しの名前は絵の URL から決まるので、
+    あるかどうかはファイルを見るだけで分かる。
+    """
+    extra = doc.get("extra")
+    if not isinstance(extra, dict) or extra.get("thumb"):
+        return doc
+    image = str(extra.get("image") or "").strip()
+    root = thumbs_dir()
+    if not image or root is None:
+        return doc
+    name = hashlib.sha1(image.encode("utf-8")).hexdigest() + ".webp"
+    if not (root / name).is_file():
+        return doc
+    kept = {k: v for k, v in extra.items() if k not in ("thumb_failed", "thumb_failed_url")}
+    return {**doc, "extra": {**kept, "thumb": public_path(name)}}
+
+
+def _unfilled(spec: dict | None, waiting: dict[str, dict], limit: int) -> list[str]:
+    """作り残しのうち、**いま取りに行ってよい**絵の URL(`limit` 件まで)。
+
+    写しのあるもの・前に確かめて無かったもの(オフライン版に無かったものも。同じ絵を毎周
+    引き直さない)・休んでいる相手・諦めている相手は外す。
+    """
+    root = thumbs_dir()
+    if root is None:
+        return []
+    state = health()
+    out: list[str] = []
+    for extra in waiting.values():
+        if len(out) >= limit:
+            break
+        image = str(extra.get("image") or "").strip()
+        # ページの og:image は絵の URL が読むまで決まらず、`settle` で付けられないので扱わない
+        if image in out or wants(spec, extra, image, "", False) != "image":
+            continue
+        host = urlparse(image).hostname or ""
+        if resting_until(host, state) or given_up_until(host, state):
+            continue
+        name = hashlib.sha1(image.encode("utf-8")).hexdigest() + ".webp"
+        if (root / name).is_file() or image_memory.known_missing(image):
+            continue
+        out.append(image)
+    return out
+
+
+async def fill(collections: list[tuple[str, dict, dict[str, dict]]]) -> int:
+    """**収集の作り残しを拾う**(時計の 1 周)。`MAX_FILL_PER_TICK` 枚まで取り、作った数を返す。
+
+    `collections` は(収集の名前, `thumbs` の指定, まだ絵の無い 1 件)の並び。写しを置くだけで、
+    文書に載るのは次に焼くとき(`settle`)。**取れなかった絵を覚えられない構成では動かさない**
+    (覚えないと、無い絵を毎周取りに行く)。
+    """
+    root = thumbs_dir()
+    if root is None or not image_memory.is_enabled():
+        return 0
+    root.mkdir(parents=True, exist_ok=True)
+    made = 0
+    with open(root / ".fill.lock", "w") as lock:
+        # **動かすのは 1 つのプロセスだけ**(uvicorn は複数で動くので、同じ絵を 2 度取りに行かない)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0
+        left = MAX_FILL_PER_TICK
+        async with _client() as client:
+            for name, spec, waiting in collections:
+                images = await asyncio.to_thread(_unfilled, spec, waiting, left)
+                left -= len(images)
+                for image in images:
+                    try:
+                        await make(client, "image", image, f"{name}(作り残し)")
+                        made += 1
+                    except Skip:
+                        # 理由は `make` が控え、外の絵の置き場が覚えている
+                        continue
+                    except (httpx.HTTPError, OSError) as e:
+                        log.info("thumbs: 取れなかった(次の周に取り直す): %s: %s", image, e)
+                if left <= 0:
+                    break
     return made

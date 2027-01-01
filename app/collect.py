@@ -5310,6 +5310,9 @@ def stream_docs(
     docs = _stream_docs(
         item, previous, collected, only_new, edits, diff, sweep, unreviewed, reviewed, facts,
     )
+    # 時計が置いた絵の写しを付ける(`thumbs.fill`)。中身は脇書きだけなので、数える周とは食い違わない
+    if item.thumbs is not None:
+        docs = (thumbnails.settle(doc) for doc in docs)
     spec = _settling_spec(item)
     if spec is not None:
         docs = (resolving.settle(spec, doc) for doc in docs)
@@ -6536,11 +6539,16 @@ def waiting_for_thumbs(name: str, sources: dict, limit: int) -> dict[str, dict]:
         " AND json_extract(extra, '$.thumb') IS NULL"
         " AND (json_extract(extra, '$.thumb_failed') IS NULL"
         # 一時的な失敗の印(`thumbs.RETRYABLE_FAILURES`)が付いたものは取り直す
-        " OR json_extract(extra, '$.thumb_failed') = 'HTTP 429')"
+        " OR json_extract(extra, '$.thumb_failed') = 'HTTP 429'"
+        # 別の絵について付いた印(`thumbs._failed_for`)。いまの絵はまだ取りに行っていない
+        " OR json_extract(extra, '$.thumb_failed_url') != json_extract(extra, '$.image')"
+        " OR (json_extract(extra, '$.thumb_failed_url') IS NULL"
+        " AND json_extract(extra, '$.thumb_failed') = ?"
+        " AND json_extract(extra, '$.image') NOT LIKE 'https://upload.wikimedia.org/%'))"
         " AND (json_extract(extra, '$.url') IS NOT NULL"
         " OR json_extract(extra, '$.image') IS NOT NULL)"
         " ORDER BY doc_id DESC LIMIT ?",
-        (limit,),
+        (thumbnails.NOT_OFFLINE, limit),
     )
     return {
         title: doc.get("extra") or {} for title, doc in found.items() if not is_removed(doc)

@@ -92,7 +92,23 @@ def recall(url: str) -> dict | None:
 def still_missing(url: str, now: datetime | None = None) -> dict | None:
     """無かったと覚えていて、確かめ直す日がまだ来ていなければその結果。それ以外は None。"""
     entry = recall(url)
-    if not entry or entry["found"] or entry["offline"]:
+    if not entry or entry["offline"]:
+        return None
+    return _fresh_missing(entry, now)
+
+
+def known_missing(url: str, now: datetime | None = None) -> dict | None:
+    """`still_missing` と同じだが、**オフライン版に無かった絵も含める**。
+
+    収集の作り残しを拾う時計(`thumbs.fill`)が使う。短い間隔で同じ一覧を見直すので、
+    オフライン版に無い絵を毎周引き直さない。
+    """
+    entry = recall(url)
+    return _fresh_missing(entry, now) if entry else None
+
+
+def _fresh_missing(entry: dict, now: datetime | None) -> dict | None:
+    if entry["found"]:
         return None
     try:
         checked = datetime.fromisoformat(entry["checked_at"])
