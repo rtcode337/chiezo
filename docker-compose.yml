@@ -245,10 +245,27 @@ services:
   #   chiezo-app が登録のたびに相手ごとの写しを ./data/state/bridge/<相手>/ に
   #   書き出すので、ブリッジにはその 1 つだけを読み取り専用で渡す
   #   (`group_add` は、その写しを app と同じグループで読むため)
-  # - ネットワークは chiezo-ai だけ。chiezo-app(MCP)と外(提供元の API)には届くが、
-  #   長期記憶へ書ける chiezo-trigger には届かない
+  # - ネットワークは chiezo-ai だけ。**外へ出られないネットワーク**で、届くのは
+  #   chiezo-app(MCP)と、外への出口の chiezo-egress だけ。外(提供元の API・web)へは
+  #   中継越しに出る(`CHIEZO_BRIDGE_EGRESS`)。長期記憶へ書ける chiezo-trigger には届かない
   #
   # ホストへポートは公開しない(chiezo-app からのみ到達すればよい)。
+  #
+  # **外への出口(中継)。ブリッジを立てるなら、これも必ず外す。**
+  # ブリッジの置き場(chiezo-ai)は外へ出られないネットワークにしてあり、外へは
+  # この中継 1 本だけで出る(bridge/egress_proxy.py)。中継が断るのは、行き先が外の住所で
+  # ないもの(LAN の機器・ホスト自身・Docker の内側)と、80 / 443 以外のポート。
+  # イメージはブリッジと同じもの(起動のコマンドだけ違う)。
+  #chiezo-egress:
+  #  image: ghcr.io/rtcode337/chiezo-bridge:latest
+  #  command: ["python3", "egress_proxy.py"]
+  #  networks:
+  #    - default
+  #    - chiezo-ai
+  #  restart: unless-stopped
+  #  healthcheck:
+  #    test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 7017), 3)"]
+  #    interval: 60s
   #
   #chiezo-bridge-claude:
   #  image: ghcr.io/rtcode337/chiezo-bridge:latest
@@ -272,6 +289,7 @@ services:
   #  environment:
   #    - CHIEZO_BRIDGE_CLI=claude
   #    - CHIEZO_BRIDGE_MCP_URL=http://chiezo-app:7010/mcp/knowledge/
+  #    - CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017
   #    - CHIEZO_BRIDGE_TIMEOUT=${CHIEZO_BRIDGE_TIMEOUT:-3600}
   #  restart: unless-stopped
   #  # CLI は待ち時間の長い相手なので、CPU が競合したら取り込みや推論へ譲る
@@ -301,6 +319,7 @@ services:
   #  environment:
   #    - CHIEZO_BRIDGE_CLI=codex
   #    - CHIEZO_BRIDGE_MCP_URL=http://chiezo-app:7010/mcp/knowledge/
+  #    - CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017
   #    - CHIEZO_BRIDGE_TIMEOUT=${CHIEZO_BRIDGE_TIMEOUT:-3600}
   #  restart: unless-stopped
   #  cpu_shares: 512
@@ -331,6 +350,7 @@ services:
   #  environment:
   #    - CHIEZO_BRIDGE_CLI=antigravity
   #    - CHIEZO_BRIDGE_MCP_URL=http://chiezo-app:7010/mcp/knowledge/
+  #    - CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017
   #    - CHIEZO_BRIDGE_TIMEOUT=${CHIEZO_BRIDGE_TIMEOUT:-3600}
   #  restart: unless-stopped
   #  cpu_shares: 512
@@ -357,6 +377,7 @@ services:
   #  environment:
   #    - CHIEZO_TALK_CLI=codex
   #    - CHIEZO_TALK_MCP_URL=http://chiezo-app:7010/mcp/knowledge/
+  #    - CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017
   #  restart: unless-stopped
   #  cpu_shares: 512
   #  healthcheck:
@@ -436,11 +457,14 @@ configs:
         # 足さないと HTML が返り「JSON ではない」というエラーとして扱われる。
         formats: [html, json]
 
-# CLI ブリッジ(と会話ブリッジ)の置き場。chiezo-app だけがこちらにも繋がる ——
-# ブリッジから届くのは chiezo-app と外だけで、chiezo-trigger(default にだけ居る)には届かない。
-# internal にはしない(ブリッジは提供元の API へ出る必要がある)
+# CLI ブリッジ(と会話ブリッジ)の置き場。chiezo-app と外への出口(chiezo-egress)だけが
+# こちらにも繋がる —— ブリッジから届くのはその 2 つだけで、chiezo-trigger(default にだけ居る)
+# にも、LAN の機器やホスト自身にも届かない。
+# **外へ出られないネットワークにする**(internal)。ブリッジは提供元の API へ出る必要が
+# あるので、外へは中継越しに出る
 networks:
   chiezo-ai:
+    internal: true
 
 # サインイン結果の置き場(Antigravity)。ホストのディレクトリにしないのは、
 # 無いときに Docker が root 所有で作ってしまい、非 root のブリッジが書けなくなるため。

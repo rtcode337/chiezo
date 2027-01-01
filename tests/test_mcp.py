@@ -355,6 +355,32 @@ class TestTheToolsRefuseTheCliItDrives:
         out = call_tool(media_client, "search", {"source": "jawiki", "q": "東京"})
         assert not out["isError"]
 
+    WRITERS = (
+        ("remember", {"text": "覚えさせようとした"}),
+        ("update", {"doc_id": 1, "text": "書き換えようとした"}),
+        ("forget", {"doc_id": 1}),
+    )
+
+    def test_memory_writes_are_refused(self, built_data_dir, monkeypatch, tmp_path, as_bridge):
+        """短期記憶へ書く道具も、ブリッジからは断る。REST の口は入口の中間層が断るが、
+        道具は REST の関数を直に呼ぶのでその検査を通らない。"""
+        # 記憶の道具は置き場があるときだけ出る
+        monkeypatch.setenv("CHIEZO_DATA_DIR", str(built_data_dir))
+        monkeypatch.setenv("CHIEZO_NOTES_DIR", str(tmp_path / "notes"))
+        (tmp_path / "notes").mkdir()
+        from app.main import app
+
+        with TestClient(app) as notes_client:
+            for name, arguments in self.WRITERS:
+                out = call_tool(notes_client, name, arguments)
+                assert out["isError"], f"{name} が通ってしまった"
+                assert "CLI からは使えません" in json.dumps(
+                    out["payload"], ensure_ascii=False
+                ), name
+            # 読むほうは通る
+            assert not call_tool(notes_client, "recall", {})["isError"]
+
+
     def test_everyone_else_is_let_through(self, media_client, monkeypatch):
         """ブリッジでない相手は今までどおり。断るのは入口だけで、道具は取り上げない。"""
         from app import media

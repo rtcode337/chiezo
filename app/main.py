@@ -2474,6 +2474,64 @@ async def refuse_orders_from_the_cli(request: Request, call_next):
     return await call_next(request)
 
 
+# **Chiezo が動かしている CLI が、書き込み・状態を変える口を叩くのを断る。**
+# ブリッジの中で動くのは道具を持ったエージェントで、agy はシェルまで持つ(道具を 1 つずつ
+# 許す口が無い)。CLI に要るのは知識を引くことだけなので、MCP の接続先を絞るのとは別に、
+# REST の入口でも状態を変える口を閉じておく。
+#
+# **通すのは許した口だけ**(状態を変えるメソッドのとき)。断る口を並べる形にすると、
+# 口を 1 つ足すたびに付け忘れが「穴」になる:
+# - `/mcp/knowledge` —— ブリッジの値打ちそのもの(MCP は POST で話す)。書き込む道具は出ない
+# - `/mcp` —— 本来の接続先ではないが、設定を誤ってこちらに繋がっても知識は引けるように通す。
+#   作る道具と短期記憶へ書く道具は、道具の側でブリッジを断る(`mcp_server._refuse_bridge` /
+#   `_refuse_bridge_writes`)。ここで丸ごと断ると、道具を 1 つも持たない相手として黙って動く
+# - `POST /v1/{source}/query` —— 読むだけの SQL
+# - 生成の口 —— 「会話している相手に、その相手自身を頼む」のは通す。相手まで見る判断は
+#   本体(`_refuse_bridge_for`)がする
+#
+# **読むほう(GET)は通す**(検索・文書・短期記憶。ブリッジの値打ちは知識を引かせること)。
+# 例外は画面(`/admin`。鍵の設定・AI の控えがある)と、GET なのに AI を動かす口。
+_BRIDGE_WRITABLE = (
+    re.compile(r"/mcp(/knowledge)?(/.*)?"),
+    re.compile(r"/v1/[^/]+/query"),
+    re.compile(r"/v1/media/(image|audio|video|speech|text)"),
+)
+# GET でも断る口。画面と、GET のまま収集を 1 回走らせる口
+_BRIDGE_UNREADABLE = (
+    re.compile(r"/admin(/.*)?"),
+    re.compile(r"/v1/collect/fetch"),
+)
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def bridge_may_call(method: str, path: str) -> bool:
+    """ブリッジから来た要求を通してよいか(送り手がブリッジだと分かったあとに呼ぶ)。"""
+    path = path.rstrip("/") or "/"
+    if any(p.fullmatch(path) for p in _BRIDGE_UNREADABLE):
+        return False
+    if method.upper() in _SAFE_METHODS:
+        return True
+    return any(p.fullmatch(path) for p in _BRIDGE_WRITABLE)
+
+
+@app.middleware("http")
+async def refuse_writes_from_the_cli(request: Request, call_next):
+    """Chiezo が動かしている CLI からの、書き込み・画面への要求を断る。"""
+    host = request.client.host if request.client else ""
+    # AI を使う口は手前の中間層(`refuse_orders_from_the_cli`)が、理由を添えて断る
+    if host and not _asks_an_ai(request.url.path) and media.bridge_addresses().get(
+        host
+    ) and not bridge_may_call(
+        request.method, request.url.path
+    ):
+        return JSONResponse(status_code=403, content={
+            "error": "この口は、Chiezo が動かしている CLI からは使えません",
+            "reason": "CLI からは知識を引く口だけを開けています(書き込み・設定・画面は人とアプリのためのもの)",
+            "hint": "知識を引く口(search / doc / filter と /mcp/knowledge)はそのまま使えます",
+        })
+    return await call_next(request)
+
+
 # 持ち込みの口。中身(multipart)は本体に届く前に一時ファイルへ全部読み込まれるので、
 # 申告された大きさで先に断る(`media.read_upload` が読みながら数えるのは、その後ろの守り)
 _UPLOAD_PATHS = ("/v1/media/upload", "/v1/media/transcribe")

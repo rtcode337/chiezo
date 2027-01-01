@@ -41,11 +41,17 @@ from dataclasses import dataclass, field
 from itertools import count
 from typing import Any, Protocol
 
+import egress_env
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 log = logging.getLogger("chiezo.talk")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+# 外へは中継(`egress_proxy.py`)越しに出す。CLI は子プロセスとして環境を受け継ぐので、
+# ここで 1 回配れば全部に効く(`CHIEZO_BRIDGE_EGRESS` が無ければ何もしない)
+if egress_env.apply():
+    log.info("外へは中継越しに出ます(%s)", os.environ["HTTPS_PROXY"])
 
 CLI = os.environ.get("CHIEZO_TALK_CLI", "codex").strip().lower()
 # Chiezo の MCP。会話の途中で知識ベースを引かせる。空なら繋がない。

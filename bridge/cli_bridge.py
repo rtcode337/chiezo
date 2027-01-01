@@ -60,12 +60,18 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import egress_env
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 log = logging.getLogger("chiezo.bridge")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+# 外へは中継(`egress_proxy.py`)越しに出す。CLI は子プロセスとして環境を受け継ぐので、
+# ここで 1 回配れば全部に効く(`CHIEZO_BRIDGE_EGRESS` が無ければ何もしない)
+if egress_env.apply():
+    log.info("外へは中継越しに出ます(%s)", os.environ["HTTPS_PROXY"])
 
 # どの CLI を包むか。イメージは 1 つで、立ち上げるときにこれで役割を決める
 # (compose では chiezo-bridge-claude / chiezo-bridge-codex の 2 サービスに分ける)。

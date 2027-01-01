@@ -2404,6 +2404,84 @@ class TestNotTakingOrdersFromTheCliItDrives:
         assert client.post("/v1/media/image", json={}).status_code != 403
 
 
+class TestRefusingWritesFromTheCli:
+    """**Chiezo が動かしている CLI からは、書き込み・設定・画面を断る**
+    (`refuse_writes_from_the_cli`)。CLI に開けるのは知識を引く口だけ。
+    """
+
+    WRITES = (
+        ("POST", "/admin/keys"),
+        ("POST", "/admin/source/jawiki/delete"),
+        ("POST", "/admin/ai/enabled"),
+        ("POST", "/v1/chiezo_memory"),
+        ("PATCH", "/v1/chiezo_memory/1"),
+        ("DELETE", "/v1/chiezo_memory/1"),
+        ("POST", "/v1/stores"),
+        ("DELETE", "/v1/collect/news"),
+        ("POST", "/v1/collect/news/enabled"),
+        ("POST", "/v1/thumbs"),
+        ("POST", "/tasks"),
+    )
+    # GET でも断る。画面(鍵の設定・AI の控え)と、GET のまま収集を走らせる口
+    UNREADABLE = ("/admin", "/admin/", "/admin/ai/transcripts/x", "/v1/collect/fetch?source=news")
+
+    @pytest.fixture()
+    def as_bridge(self, monkeypatch):
+        from app import media
+
+        monkeypatch.setattr(
+            media, "bridge_addresses", lambda: {"testclient": "antigravity"})
+
+    def test_writes_are_refused(self, client, as_bridge):
+        for method, path in self.WRITES:
+            res = client.request(method, path, json={})
+            assert res.status_code == 403, f"{method} {path} が通ってしまった"
+            assert "CLI からは使えません" in res.text
+
+    def test_screens_and_side_effecting_gets_are_refused(self, client, as_bridge):
+        for path in self.UNREADABLE:
+            assert client.get(path).status_code == 403, f"GET {path} が通ってしまった"
+
+    def test_reading_and_the_allowed_writes_still_pass(self, client, as_bridge):
+        """知識を引く口(GET・読むだけの SQL・MCP の知識の口)は通す。"""
+        for path in ("/v1/sources", "/v1/jawiki/search?q=東京", "/v1/chiezo_memory/recent"):
+            assert client.get(path).status_code != 403, f"GET {path}"
+        assert client.post("/v1/jawiki/query", json={"sql": "SELECT 1"}).status_code != 403
+        # /mcp/knowledge は MCP の実体が lifespan で立つのでここでは叩かない(下の表で見る)
+
+    def test_asking_an_ai_keeps_its_own_reason(self, client, as_bridge):
+        """AI を使う口は、手前の中間層が理由を添えて断る(ここで別の文言に変えない)。"""
+        res = client.post("/v1/ai/complete", json={})
+        assert res.status_code == 403
+        assert "AI への依頼" in res.text
+
+    def test_everyone_else_can_still_write(self, client, monkeypatch):
+        from app import media
+
+        monkeypatch.setattr(media, "bridge_addresses", dict)
+        res = client.post("/v1/chiezo_memory", json={})
+        assert "CLI からは使えません" not in res.text
+
+    @pytest.mark.parametrize("method,path,allowed", [
+        ("POST", "/mcp/knowledge", True),
+        ("DELETE", "/mcp/knowledge/", True),
+        ("POST", "/v1/osm_japan/query", True),
+        ("POST", "/v1/media/image", True),
+        ("POST", "/v1/media/video/", True),
+        ("POST", "/v1/media/upload", False),
+        ("POST", "/v1/media/jobs/x/cancel", False),
+        ("POST", "/v1/a/b/query", False),
+        ("POST", "/mcp/", True),
+        ("POST", "/mcpX", False),
+        ("GET", "/adminx", True),
+        ("HEAD", "/admin/keys", False),
+    ])
+    def test_the_rule_itself(self, method, path, allowed):
+        from app.main import bridge_may_call
+
+        assert bridge_may_call(method, path) is allowed
+
+
 class TestLettingTheBrowserRead:
     """**許可したオリジンにだけ、応答の中身を読ませる**(`CHIEZO_CORS_ORIGINS`)。
 

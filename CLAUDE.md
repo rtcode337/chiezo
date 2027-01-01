@@ -184,16 +184,21 @@ docker compose -f docker-compose.yml -f docker-compose.llm.yml --profile llm up 
   モデルを選ばなかったときに送る印(`answer.PLACEHOLDER_MODEL`)。**日本語名は付けない**(表記は `Chiezo` に一本化する)。
 - **名前の検査は全体一致で行う**(`fullmatch`)。`re.match(r"^…$")` の `$` は末尾の改行 1 つの
   手前でも一致するので、`"news\n"` のような名前が通る(名前はファイル名・ソース名・URL になる)。
-- **CLI ブリッジは `chiezo-ai` ネットワークにだけ置く**(chiezo-app は default と両方)。
-  ブリッジの中で動くのは道具を持ったエージェントなので、届くのは chiezo-app と外だけにし、
-  長期記憶へ書ける chiezo-trigger には届かせない。設定 DB も渡さない(相手ごとの写しだけ)。
+- **CLI ブリッジは `chiezo-ai` ネットワークにだけ置く**(chiezo-app と外への出口 `chiezo-egress` は
+  default と両方)。ブリッジの中で動くのは道具を持ったエージェントなので(agy はシェルまで持つ)、
+  届くのは chiezo-app と出口だけにし、長期記憶へ書ける chiezo-trigger にも LAN にも届かせない。
+  **`chiezo-ai` は `internal`**(直に外へ出られない)で、外へは中継(`bridge/egress_proxy.py`)越しに
+  出る —— 中継は外の住所(グローバルアドレス)の 80 / 443 だけを通す。chiezo-app の入口も、
+  ブリッジから来た書き込み・設定・画面への要求を断る(`main.refuse_writes_from_the_cli`)。
+  設定 DB も渡さない(相手ごとの写しだけ)。
 - 認証なし・LAN 内前提。ルーターでポート開放しないこと。chiezo-trigger・chiezo-llm・searxng は
   ホストへポート公開せず、chiezo-app からのみ内部ネットワーク経由で到達可能にすること
   (**GPU の要るもの**= chiezo-llm・chiezo-image だけは、別ホストの chiezo-app から使う
   ために `docker-compose.lan.yml` で開ける。**searxng はそこに入れない** ——
   本体の compose にあって chiezo-app と必ず同居できるので、別ホストのものを指す理由が無い)。
 - **待ち受けは 7010 = API・7011 = 推論・7012 = 検索エンジン・7013 = CLI ブリッジ・
-  7014 = 絵と音の生成(ComfyUI)・7016 = 会話ブリッジで、コンテナの内と外を同じ番号にする**。
+  7014 = 絵と音の生成(ComfyUI)・7016 = 会話ブリッジ・7017 = ブリッジの外への出口で、
+  コンテナの内と外を同じ番号にする**。
   番号が食い違うと URL を書くたびにどちらか迷う。既定が違うイメージは環境変数で寄せる ——
   searxng は granian で動くので `GRANIAN_PORT`(SearXNG の `SEARXNG_PORT` は設定ファイルの
   値で待ち受けには使われない)。ComfyUI は `CLI_ARGS` の `--port`(既定は 8188)。

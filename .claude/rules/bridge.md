@@ -3,6 +3,7 @@ paths:
   - "bridge/**"
   - "tests/test_bridge.py"
   - "tests/test_bridge_credentials.py"
+  - "tests/test_bridge_egress.py"
 ---
 
 # CLI ブリッジ(bridge/)
@@ -118,8 +119,22 @@ Claude Code / Codex / Antigravity の CLI を OpenAI 互換の口に見せる別
     起動時の道具は ToolSearch と mcp__chiezo__* だけになり、MCP は引けた)。
     **codex はシェルの道具を外す**(`CODEX_NO_SHELL`)。**agy は許す道具を名指しする口が無い**
     ので `--dangerously-skip-permissions` のまま —— 守りはマウント(ホームだけ)と
-    ネットワーク(compose の `chiezo-ai`。chiezo-app と外には届くが chiezo-trigger には
-    届かない)で取る
+    ネットワークで取る(`--sandbox` は書き込みを絞るだけで通信は絞らないので、通信は CLI の外で絞る)
+  - **ブリッジは外へ直に出さない。** compose の `chiezo-ai` は `internal` で、届くのは
+    chiezo-app と外への出口(`chiezo-egress`)だけ。外へは **`egress_proxy.py`(中継)越し**に出る。
+    **中継が通すのは外の住所(グローバルアドレス)の 80 / 443 だけ**(`CHIEZO_EGRESS_PORTS`)。
+    **名前を引いた結果で判断し、確かめたその住所へそのまま繋ぐ**(判断と接続で引き直さない)。
+    外と内の両方を返す名前は断る。平文の http は
+    `Connection: close` にして、1 本の接続で別の相手への要求を続けさせない。
+    **中継は同じイメージを別のコマンドで起こす**(`python3 egress_proxy.py`)。標準ライブラリだけで
+    書いてあり、依存は増やしていない。
+    **CLI には `CHIEZO_BRIDGE_EGRESS` 1 つで教える**(`egress_env.apply()` がブリッジの起動時に
+    `HTTPS_PROXY` / `HTTP_PROXY` を大文字・小文字の両方へ配り、`NO_PROXY` に MCP の接続先と
+    ループバックを足す)。**curl は大文字の `HTTP_PROXY` を読まない**ので、片方だけでは効かない。
+    CLI は子プロセスとして環境を受け継ぐので、1 回配れば全部に効く。
+    実測(2027-01): claude・codex・agy はどれも中継を通って提供元へ出た。`internal` の中からは、
+    中継を外すと外にも LAN にも届かず、外の名前も引けなかった。
+    中に置くもの(認証情報)も絞ってある(下)
   - **認証情報はイメージに焼かない**。管理画面から登録したものを、chiezo-app が書き出した
     その相手の分だけの写し(`/credential/credential`)から要求のたびに読む(無ければ以前の
     置き方の設定 DB → 環境変数へ落ちる)。ファイルが要る Codex だけ `apply_credential()` が

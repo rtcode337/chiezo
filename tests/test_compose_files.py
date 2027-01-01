@@ -215,7 +215,9 @@ BRIDGES = ("chiezo-bridge-claude", "chiezo-bridge-codex", "chiezo-bridge-antigra
            "chiezo-talk-codex")
 
 
-def _commented_services(path: Path) -> dict[str, dict]:
+def _commented_services(
+    path: Path, pattern: str = r"chiezo-(?:bridge|talk)-[a-z]+"
+) -> dict[str, dict]:
     """コメントで畳んであるブリッジの定義を、外したときの形で読む。
 
     単体定義は YAML のアンカー(`*claude-credential-volume`)を使うので、そこは
@@ -227,7 +229,7 @@ def _commented_services(path: Path) -> dict[str, dict]:
     out: dict[str, dict] = {}
     i = 0
     while i < len(lines):
-        head = re.fullmatch(r"  #(chiezo-(?:bridge|talk)-[a-z]+):", lines[i])
+        head = re.fullmatch(rf"  #({pattern}):", lines[i])
         if not head:
             i += 1
             continue
@@ -282,6 +284,23 @@ def test_bridges_cannot_reach_the_trigger(path: Path):
     assert "chiezo-ai" not in (doc["services"]["chiezo-trigger"].get("networks") or ["default"])
     for name, service in _commented_services(path).items():
         assert service.get("networks") == ["chiezo-ai"], f"{name} の networks"
+
+
+@pytest.mark.parametrize("path", [BASE, STANDALONE])
+def test_bridges_go_outside_only_through_the_egress(path: Path):
+    """ブリッジの置き場は外へ出られないネットワークで、外へは中継 1 本だけで出る。"""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert (doc["networks"]["chiezo-ai"] or {}).get("internal") is True
+    egress = _commented_services(path, r"chiezo-egress")["chiezo-egress"]
+    assert set(egress["networks"]) == {"default", "chiezo-ai"}
+    assert egress["command"] == ["python3", "egress_proxy.py"]
+    for name, service in _commented_services(path).items():
+        env = service.get("environment") or {}
+        if isinstance(env, list):
+            env = dict(item.split("=", 1) for item in env)
+        assert env.get("CHIEZO_BRIDGE_EGRESS") == "http://chiezo-egress:7017", (
+            f"{name} が中継を使っていない(外へ出られなくなる)"
+        )
 
 
 @pytest.mark.parametrize("path", [BASE, STANDALONE])

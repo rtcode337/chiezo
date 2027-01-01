@@ -1285,8 +1285,17 @@ CLI によってはその手前のリダイレクトで接続ごと捨てます 
 - **agy は道具を名指しで許す口を持ちません**（1.2 系のフラグは
   `--dangerously-skip-permissions` / `--mode` / `--sandbox` だけ）。print モードは確認の
   対話を持たないので `--dangerously-skip-permissions` は外せず、守りは CLI の外で取ります ——
-  コンテナにはサインイン結果のホームしか渡さず、ネットワークも chiezo-app と外にしか
-  届かないもの（compose の `chiezo-ai`）にしてあります
+  コンテナにはサインイン結果のホームしか渡さず、ネットワークも**外へ出られないもの**
+  （compose の `chiezo-ai`。`internal`）にしてあります。外へは**出口の中継**
+  （`chiezo-egress`）越しにだけ出られ、中継は行き先が外の住所でないもの（LAN の機器・
+  ホスト自身・Docker の内側）と、80 / 443 以外のポートを断ります
+
+**Chiezo が動かしている CLI からは、書き込み・設定・画面の口も使えません**（403）。
+CLI に要るのは知識を引くことだけなので、通すのは**読む口（GET）・読むだけの SQL（`POST /v1/{source}/query`）・MCP・
+生成の口**（会話している相手自身に頼むときだけ通る。下記）だけで、**GET でも画面
+（`/admin`）と、GET のまま収集を走らせる口（`/v1/collect/fetch`）は断ります**。
+MCP の道具でも、短期記憶へ書く remember / update / forget は断ります（設定を誤って
+書く道具の出る `/mcp` に繋がったときのため）
 
 **Chiezo が動かしている CLI は、Chiezo に「作らせる」依頼を出せません**（403）。
 相手を指名して頼んでいるのに指名された側が別の相手へ回すと、誰が答えたのかも誰の枠を
@@ -1309,13 +1318,26 @@ CLI が自分の記憶だけで答えていました）。`ToolSearch` だけを
 ### compose のファイルが無い環境で立てる
 
 NAS のコンテナマネージャーのように**リポジトリを置けない環境**でも、ブリッジは立てられます。
-守るのは 2 つだけです。
+守るのは 3 つです。
 
 - **コンテナ名を `chiezo-bridge-<CLI 名>` にする**（`chiezo-bridge-claude` など）。
   Chiezo はこの名前で呼びに行きます（URL は `app/providers.py` に決め打ち）
 - **chiezo-app と同じ Docker ネットワークに繋ぐ**（名前で解決できないと届きません）。
   compose で立てた Chiezo なら **`chiezo-ai` のほう**（`<プロジェクト名>_chiezo-ai`）——
   default のほうに繋ぐと、長期記憶へ書ける chiezo-trigger にも届いてしまいます
+- **外へは出口の中継（`chiezo-egress`）越しに出す**（`-e CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017`）。
+  `chiezo-ai` は外へ出られないネットワーク（`internal`）なので、これが無いとブリッジは
+  提供元の API にも届きません。中継はブリッジと同じイメージを別のコマンドで起こし、
+  **`chiezo-ai` と default の両方**に繋ぎます。自前でネットワークを作るなら
+  `docker network create --internal <名前>` にしてください（`--internal` が無いと、
+  ブリッジから LAN の機器やホスト自身に直に届きます）
+
+```bash
+# 外への出口。ブリッジの置き場(chiezo-ai)と、外へ出られる default の両方に繋ぐ
+docker run -d --name chiezo-egress --network <chiezo と同じネットワーク> \
+  --restart unless-stopped ghcr.io/rtcode337/chiezo-bridge:latest python3 egress_proxy.py
+docker network connect <外へ出られるネットワーク> chiezo-egress
+```
 
 ```bash
 # Claude Code CLI / Codex CLI —— 認証情報は chiezo-app が書き出した写しから読むので、
@@ -1324,6 +1346,7 @@ NAS のコンテナマネージャーのように**リポジトリを置けな�
 docker run -d --name chiezo-bridge-claude --network <chiezo と同じネットワーク> \
   -v <state のパス>/bridge/claude:/credential:ro --group-add 10001 \
   -e CHIEZO_BRIDGE_CLI=claude -e CHIEZO_BRIDGE_MCP_URL=http://chiezo-app:7010/mcp/knowledge/ \
+  -e CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017 \
   --restart unless-stopped ghcr.io/rtcode337/chiezo-bridge:latest
 ```
 
@@ -1336,6 +1359,7 @@ Google アカウントのサインインを求められます（`GEMINI_API_KEY`
 docker run -d --name chiezo-bridge-antigravity --network <chiezo と同じネットワーク> \
   -v chiezo-antigravity-home:/srv/bridge/home \
   -e CHIEZO_BRIDGE_CLI=antigravity -e CHIEZO_BRIDGE_MCP_URL=http://chiezo-app:7010/mcp/knowledge/ \
+  -e CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017 \
   --restart unless-stopped ghcr.io/rtcode337/chiezo-bridge:latest
 
 # サインイン（1 回だけ。表示された URL を手元のブラウザで開き、出たコードを貼り戻す）

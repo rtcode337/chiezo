@@ -50,6 +50,14 @@ chiezo-app の組み立てと、溜めた知識を引く REST(search / doc / fil
       自分でも `CHIEZO_ALLOWED_ORIGINS` でもない `Origin` を 403 で断る**。比べるのは名前とポートで、
       スキームは見ない(TLS を終端する前段の裏では食い違う)。**どちらのヘッダも付けない相手
       (curl・サーバー側のクライアント・MCP)は通す** —— 止めたいのはブラウザだけ
+    - **Chiezo が動かしている CLI からの書き込み・設定・画面への要求は断る**
+      (`refuse_writes_from_the_cli` / `bridge_may_call`)。送り手の住所がブリッジのものなら、
+      **状態を変えるメソッドは許した口だけ通す**(MCP・読むだけの SQL・生成の口。断る口を
+      並べる形だと、口を足すたびに付け忘れが穴になる)。**GET は通すが、画面(`/admin`)と
+      GET のまま収集を走らせる口(`/v1/collect/fetch`)は断る**。AI を使う口は手前の
+      `refuse_orders_from_the_cli` が理由を添えて断るので、ここでは触らない。
+      MCP の接続先を読むだけの口に絞るのとは別に、REST の入口でも閉じておく。
+      ブリッジの置き場は compose の `chiezo-ai`(`internal`。`bridge.md`)
     - `/v1/{source}/filter` — 全文検索ではなく属性(`feature` / `area` / `bbox` / `wikidata` /
       `tag`)の AND での一括抽出(Overpass 相当)。**消えたもの・まだ AI が目を通していない
       ものは `search` / `doc` と同じく既定で外す**(`notes.HIDDEN_TAGS`。`include_removed`

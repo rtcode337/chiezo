@@ -151,6 +151,22 @@ def _refuse_bridge(ctx: Context | None, backend: str = "") -> None:
     _call(media.refuse_bridge_caller, host=_peer(ctx), backend=(backend or "").strip().lower())
 
 
+def _refuse_bridge_writes(ctx: Context | None) -> None:
+    """**Chiezo が動かしている CLI には、短期記憶へ書かせない**(remember / update / forget)。
+
+    ブリッジの接続先は書く道具を出さない `/mcp/knowledge` だが、設定を 1 か所間違えれば
+    `/mcp` に繋がる(配備で実際にあった)。REST の口は入口の中間層
+    (`main.refuse_writes_from_the_cli`)が断っているが、**MCP の道具は REST の関数を直に
+    呼ぶのでその検査を通らない** —— 生成の道具(`_refuse_bridge`)と同じ理由で、ここでも見る。
+    """
+    if media.bridge_addresses().get(_peer(ctx)):
+        raise ToolError(json.dumps({
+            "error": "この道具は、Chiezo が動かしている CLI からは使えません",
+            "reason": "CLI からは知識を引く道具だけを開けています(覚えさせるのは人とアプリ)",
+            "hint": "recall で読むことはできます",
+        }, ensure_ascii=False))
+
+
 def _caller(ctx: Context | None, requested_by: str) -> str:
     """誰が頼んだかとして残す名。**名乗りが無ければ User-Agent へ落とす**。
 
@@ -878,7 +894,9 @@ def _register_memory_tools(mcp: MCPServer, app: FastAPI, writes: bool = True) ->
         ))],
         title: Annotated[str | None, Field(description="省略時は本文の 1 行目から作る")] = None,
         tags: Annotated[str | None, Field(description="カンマ区切り")] = None,
+        ctx: Context | None = None,
     ) -> dict:
+        _refuse_bridge_writes(ctx)
         return await run_in_threadpool(
             _call, api.remember,
             request=_request(app), text=text, title=title, tags=tags, extra=None,
@@ -897,7 +915,9 @@ def _register_memory_tools(mcp: MCPServer, app: FastAPI, writes: bool = True) ->
         tags: Annotated[str | None, Field(description=(
             "カンマ区切りで丸ごと置き換え。空文字で全部外す。省略は今のまま"
         ))] = None,
+        ctx: Context | None = None,
     ) -> dict:
+        _refuse_bridge_writes(ctx)
         return await run_in_threadpool(
             _call, api.update_note,
             request=_request(app), doc_id=doc_id, text=text, title=title, tags=tags,
@@ -909,7 +929,8 @@ def _register_memory_tools(mcp: MCPServer, app: FastAPI, writes: bool = True) ->
         "ものの削除用。**消すと戻せない**ので、doc_id は recall で内容を確かめてから使うこと。"
         "内容を直したいだけなら消さずに update を使う。"
     ))
-    async def forget(doc_id: int) -> dict:
+    async def forget(doc_id: int, ctx: Context | None = None) -> dict:
+        _refuse_bridge_writes(ctx)
         return await run_in_threadpool(
             _call, api.forget,
             request=_request(app), doc_id=doc_id,

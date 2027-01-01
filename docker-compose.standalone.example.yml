@@ -267,10 +267,27 @@ services:
   # 立ち上げたら管理画面(/admin)の「話す相手」で on にできるようになる
   # (到達できない間は押せない)。
   #
+  # **外への出口(中継)。ブリッジを立てるなら、これも必ず外す。**
+  # ブリッジの置き場(chiezo-ai)は外へ出られないネットワークにしてあり、外へは
+  # この中継 1 本だけで出る(bridge/egress_proxy.py)。中継が断るのは、行き先が外の住所で
+  # ないもの(LAN の機器・ホスト自身・Docker の内側)と、80 / 443 以外のポート。
+  # イメージはブリッジと同じもの(起動のコマンドだけ違う)。
+  #chiezo-egress:
+  #  image: ghcr.io/rtcode337/chiezo-bridge:latest
+  #  container_name: chiezo-egress
+  #  command: ["python3", "egress_proxy.py"]
+  #  networks:
+  #    - default
+  #    - chiezo-ai
+  #  restart: unless-stopped
+  #  healthcheck:
+  #    test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 7017), 3)"]
+  #    interval: 60s
+  #
   #chiezo-bridge-claude:
   #  image: ghcr.io/rtcode337/chiezo-bridge:latest
   #  container_name: chiezo-bridge-claude
-  #  # 届くのは chiezo-app と外だけ(chiezo-trigger には届かない)
+  #  # 届くのは chiezo-app と外への出口だけ(chiezo-trigger にも LAN にも届かない)
   #  networks:
   #    - chiezo-ai
   #  # 認証情報の写しを app と同じグループで読む(上の run-as の GID に揃える)
@@ -288,6 +305,7 @@ services:
   #  environment:
   #    CHIEZO_BRIDGE_CLI: claude
   #    CHIEZO_BRIDGE_MCP_URL: http://chiezo-app:7010/mcp/knowledge/
+  #    CHIEZO_BRIDGE_EGRESS: http://chiezo-egress:7017
   #  restart: unless-stopped
   #  #cpu_shares: 512
   #
@@ -309,6 +327,7 @@ services:
   #  environment:
   #    CHIEZO_BRIDGE_CLI: codex
   #    CHIEZO_BRIDGE_MCP_URL: http://chiezo-app:7010/mcp/knowledge/
+  #    CHIEZO_BRIDGE_EGRESS: http://chiezo-egress:7017
   #  restart: unless-stopped
   #  #cpu_shares: 512
   #
@@ -335,6 +354,7 @@ services:
   #  environment:
   #    CHIEZO_BRIDGE_CLI: antigravity
   #    CHIEZO_BRIDGE_MCP_URL: http://chiezo-app:7010/mcp/knowledge/
+  #    CHIEZO_BRIDGE_EGRESS: http://chiezo-egress:7017
   #  restart: unless-stopped
   #  #cpu_shares: 512
 
@@ -355,6 +375,7 @@ services:
   #  environment:
   #    CHIEZO_TALK_CLI: codex
   #    CHIEZO_TALK_MCP_URL: http://chiezo-app:7010/mcp/knowledge/
+  #    CHIEZO_BRIDGE_EGRESS: http://chiezo-egress:7017
   #  restart: unless-stopped
 
   # ---- ソースプラグインを使う場合だけ、以下のコメントを外す ----
@@ -383,10 +404,12 @@ services:
   #           "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
   #    interval: 60s
 
-# CLI ブリッジの置き場。chiezo-app だけがこちらにも繋がる(ブリッジから chiezo-trigger へは届かない)。
-# internal にはしない(ブリッジは提供元の API へ出る必要がある)
+# CLI ブリッジの置き場。chiezo-app と外への出口(chiezo-egress)だけがこちらにも繋がる
+# (ブリッジから chiezo-trigger にも、LAN の機器やホスト自身にも届かない)。
+# 外へ出られないネットワークにして(internal)、外へは中継越しに出す
 networks:
   chiezo-ai:
+    internal: true
 
 # サインイン結果の置き場(Antigravity)。ホストのディレクトリにしないのは、
 # 無いときに Docker が root 所有で作ってしまい、非 root のブリッジが書けなくなるため。

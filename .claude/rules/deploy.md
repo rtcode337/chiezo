@@ -47,6 +47,12 @@ compose ファイルの分け方、CI、Dependabot。
   **上書きに本体の設定を写さないこと** —— 以前 `build` が本体の完全なコピーで、
   web 検索と回答パイプラインの設定が抜けたまま取り残された。`tests/test_compose_files.py`
   が行数で見張っている。
+- **CLI ブリッジの置き場(`chiezo-ai`)は `internal` にし、外への出口(`chiezo-egress`)を一緒に置く**
+  (本体・単体定義のどちらも、ブリッジと同じくコメントで畳んである)。ブリッジを立てるなら出口も
+  外すこと —— 外し忘れると、ブリッジは提供元の API にも届かない。各ブリッジには
+  `CHIEZO_BRIDGE_EGRESS=http://chiezo-egress:7017` を渡す。理由と中継の中身は `bridge.md`。
+  `tests/test_compose_files.py` が、ネットワークが `internal` であること・出口が両方の
+  ネットワークに居ること・全ブリッジが出口を使っていることを見張っている
 - **「答える」層は、コンテナだけを `docker-compose.llm.yml` に置く**。chiezo-app に渡す
   設定(`CHIEZO_LLM_URL` 以下)は本体側に残す —— 推論を LAN の別マシンに任せる使い方では、
   コンテナは要らず設定だけが要るため。

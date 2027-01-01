@@ -112,7 +112,9 @@ COPY requirements.txt .
 # venv を挟まず素の環境へ入れる(--break-system-packages はそのための明示)。
 RUN pip3 install --no-cache-dir --break-system-packages -r requirements.txt
 
-COPY cli_bridge.py talk_bridge.py entrypoint.sh ./
+# egress_proxy.py は外への出口(compose の chiezo-egress。同じイメージを別のコマンドで起こす)、
+# egress_env.py はブリッジがその出口を CLI に教えるための部品
+COPY cli_bridge.py talk_bridge.py egress_env.py egress_proxy.py entrypoint.sh ./
 RUN chmod +x entrypoint.sh
 
 # Codex の認証ファイルの置き場。中身は entrypoint/server が実行時に書き、コンテナと一緒に捨てる。
@@ -149,5 +151,5 @@ RUN useradd --uid 10001 --home-dir /srv/bridge/home --shell /usr/sbin/nologin br
     && chown -R bridge:bridge /srv/bridge
 USER bridge
 
-EXPOSE 7013 7016
+EXPOSE 7013 7016 7017
 CMD ["./entrypoint.sh"]

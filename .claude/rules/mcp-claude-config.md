@@ -112,6 +112,10 @@ MCP サーバー(`/mcp`・`/mcp/knowledge`)と、Claude Code 向けの設定(CLA
   (`main._refuse_bridge_for`)、**MCP の道具はその検査を通らない**(道具は REST の
   関数を直に呼ぶので、本物のリクエストの無い器を渡している)。断り方は REST と同じで、
   **別の相手へ回すのと、生成中の相手は断り、会話している相手自身は通す**
+  **短期記憶へ書く道具(remember / update / forget)も、呼んできた相手がブリッジなら断る**
+  (`_refuse_bridge_writes`)。REST の書き込みは入口の中間層(`main.refuse_writes_from_the_cli`)が
+  断るが、道具はそこを通らない。**`/mcp` そのものはブリッジにも開けておく** —— 丸ごと断ると、
+  設定を誤って繋いだときに道具を 1 つも持たない相手として黙って動く
 
 ## 生成する CLAUDE.md ブロックの中身
 
